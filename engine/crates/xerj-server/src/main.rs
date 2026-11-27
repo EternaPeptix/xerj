@@ -209,6 +209,7 @@ fn is_top_level_command(arg: &str) -> bool {
             | "eval"
             | "sessions"
             | "def"
+            | "graph"
             | "status"
             | "init"
             | "gain"
@@ -529,6 +530,8 @@ fn help_text(feedback: bool) -> String {
          \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20significance test vs a saved run (see xerj eval --help)\n\
          \x20\x20\x20\x20xerj def        \"<symbol>\"       go-to-definition: where is this symbol defined, and\n\
          \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20what is its signature (see xerj def --help)\n\
+         \x20\x20\x20\x20xerj graph      <mode> \"<sym>\"   AST call graph & entry-point slicing: reachable, impact,\n\
+         \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20callers, callees (see xerj graph --help)\n\
          \x20\x20\x20\x20xerj status     [--prefix <p>]  when a prefix was indexed, its commit then and now,\n\
          \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20and how many files changed since (xerj status --help)\n\
          \x20\x20\x20\x20xerj code       <corpus> \"<q>\"  reference-coding retrieval: how did peer projects\n\
@@ -4899,6 +4902,12 @@ async fn async_main() -> Result<()> {
     }
     if matches!(argv1.as_deref(), Some("def")) {
         let code = tokio::task::spawn_blocking(xerj_autoindex::def::run_def_cli)
+            .await
+            .unwrap_or(1);
+        std::process::exit(code);
+    }
+    if matches!(argv1.as_deref(), Some("graph")) {
+        let code = tokio::task::spawn_blocking(xerj_autoindex::call_graph::run_graph_cli)
             .await
             .unwrap_or(1);
         std::process::exit(code);

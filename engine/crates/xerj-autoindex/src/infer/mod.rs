@@ -510,6 +510,14 @@ pub fn infer_fields_with_policy(
         let n = acc.n;
         let th95 = |x: u64| x * 100 >= n * 95;
 
+        // Call-graph sidecar identifier arrays stay exact keywords so `terms`
+        // lookups never break on analyzer tokenization or numeric-looking names.
+        if matches!(name.as_str(), "cg_callers" | "cg_callees" | "cg_fn_ptrs") {
+            spec.es_type = "keyword".into();
+            specs.push(spec);
+            continue;
+        }
+
         // boolean
         if acc.json_bool == n || (acc.str_n == n && acc.bool_ok == n) {
             spec.es_type = "boolean".into();

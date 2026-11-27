@@ -3,6 +3,7 @@
 //! downgrade (family → txt → junk-with-metadata) and are counted.
 
 pub mod bvh;
+pub(crate) mod callgraph;
 pub mod code;
 mod code_regex;
 pub mod csv_x;

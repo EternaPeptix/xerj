@@ -520,12 +520,12 @@ pub fn extract(path: &Path, sn: &crate::sniff::Sniffed, sink: Sink) -> Result<Ex
         };
         let (text, _) = crate::sniff::decode_text(&bytes);
         let (script, grammar) = component_script(&text);
-        let symbols = registry()
+        let (symbols, calls) = registry()
             .iter()
             .find(|d| d.name == grammar)
-            .and_then(|d| parse_symbols(d, &script))
+            .and_then(|d| parse_symbols_and_calls(d, &script))
             .unwrap_or_default();
-        emit_code_doc(named, &ext, &text, &symbols, &mut stats, sink);
+        emit_code_doc_with_calls(named, &ext, &text, &symbols, &calls, &mut stats, sink);
         return Ok(stats);
     }
     if let Some(line) = line_lang(&ext) {
@@ -567,10 +567,11 @@ pub fn extract(path: &Path, sn: &crate::sniff::Sniffed, sink: Sink) -> Result<Ex
             .unwrap_or(&claimants[0])
     };
 
-    // Parse + capture definitions. A parse failure (or an over-deep tree) is not
-    // fatal — index the file as plain text so its content is still searchable.
-    let symbols = parse_symbols(def, &text).unwrap_or_default();
-    emit_code_doc(named, def.name, &text, &symbols, &mut stats, sink);
+    // Parse + capture definitions and call-graph edges in a single tree-sitter pass.
+    // A parse failure (or an over-deep tree) is not fatal — index the file as plain
+    // text so its content is still searchable.
+    let (symbols, calls) = parse_symbols_and_calls(def, &text).unwrap_or_default();
+    emit_code_doc_with_calls(named, def.name, &text, &symbols, &calls, &mut stats, sink);
     Ok(stats)
 }
 
@@ -598,17 +599,17 @@ pub fn extract(path: &Path, sn: &crate::sniff::Sniffed, sink: Sink) -> Result<Ex
 /// occupies, so a caller that wants it can slice it instead of guessing the
 /// span from where the next symbol starts.
 #[derive(Debug)]
-struct Symbol {
-    name: String,
-    kind: String,
+pub(crate) struct Symbol {
+    pub(crate) name: String,
+    pub(crate) kind: String,
     /// 1-based line the NAME sits on — the grep-equivalent citation line.
     /// `code` may begin one or two lines above it (a C++ `static void\nfoo()`,
     /// a Rust `#[inline]`), which is why the slice is not derived from it.
-    line: usize,
+    pub(crate) line: usize,
     /// 1-based last line of the declaration INCLUDING its body.
-    end_line: usize,
+    pub(crate) end_line: usize,
     /// The declaration, signature only — see the type docs.
-    code: String,
+    pub(crate) code: String,
 }
 
 /// Chars a stored `code` slice may occupy. Unchanged from the single-line
@@ -1492,6 +1493,22 @@ fn js_separate_value_exports<'a>(
 }
 
 fn parse_symbols(def: &LangDef, text: &str) -> Option<Vec<Symbol>> {
+    parse_symbols_and_calls(def, text).map(|(syms, _)| syms)
+}
+
+#[cfg(test)]
+pub(crate) fn parse_symbols_and_calls_for_lang(
+    lang: &str,
+    text: &str,
+) -> Option<(Vec<Symbol>, Vec<super::callgraph::CallEdge>)> {
+    let def = registry().iter().find(|d| d.name == lang)?;
+    parse_symbols_and_calls(def, text)
+}
+
+fn parse_symbols_and_calls(
+    def: &LangDef,
+    text: &str,
+) -> Option<(Vec<Symbol>, Vec<super::callgraph::CallEdge>)> {
     let mut parser = Parser::new();
     parser.set_language(&def.language).ok()?;
     let tree = parser.parse(text.as_bytes(), None)?;
@@ -1595,7 +1612,8 @@ fn parse_symbols(def: &LangDef, text: &str) -> Option<Vec<Symbol>> {
                 code,
             });
             if out.len() >= 5000 {
-                return Some(out); // pathological generated file — enough
+                let calls = super::callgraph::extract_calls(def.name, tree.root_node(), text, &out);
+                return Some((out, calls)); // pathological generated file — enough
             }
         }
     }
@@ -1606,7 +1624,8 @@ fn parse_symbols(def: &LangDef, text: &str) -> Option<Vec<Symbol>> {
             out.sort_by_key(|s| s.line);
         }
     }
-    Some(out)
+    let calls = super::callgraph::extract_calls(def.name, tree.root_node(), text, &out);
+    Some((out, calls))
 }
 
 /// #3270: a pre-ANSI C definition with no return type (implicit `int`),
@@ -1686,6 +1705,18 @@ fn emit_code_doc(
     stats: &mut ExtractStats,
     sink: Sink,
 ) -> bool {
+    emit_code_doc_with_calls(path, language, text, symbols, &[], stats, sink)
+}
+
+fn emit_code_doc_with_calls(
+    path: &Path,
+    language: &str,
+    text: &str,
+    symbols: &[Symbol],
+    calls: &[super::callgraph::CallEdge],
+    stats: &mut ExtractStats,
+    sink: Sink,
+) -> bool {
     let title = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -1697,6 +1728,7 @@ fn emit_code_doc(
     fields.insert("language".into(), Value::String(language.to_string()));
 
     insert_symbol_catalog(&mut fields, symbols);
+    insert_call_catalog(&mut fields, calls);
     // The full source stays full-text searchable.
     fields.insert("body".into(), Value::String(text.to_string()));
     // #2351: the file document has no `line`. The span of the stored text
@@ -1764,6 +1796,58 @@ fn insert_symbol_catalog(fields: &mut Map<String, Value>, symbols: &[Symbol]) {
         "symbol_count".into(),
         Value::Number((symbols.len() as u64).into()),
     );
+}
+
+/// Attach AST call-graph edges and keyword sidecars (`cg_callers`, `cg_callees`,
+/// `cg_fn_ptrs`) to a code file document so `xerj graph` / `xerj_call_graph`
+/// can expand forward and reverse slices via `terms` queries without reading `body`.
+fn insert_call_catalog(
+    fields: &mut Map<String, Value>,
+    calls: &[super::callgraph::CallEdge],
+) {
+    if calls.is_empty() {
+        return;
+    }
+    let mut callers = std::collections::BTreeSet::new();
+    let mut callees = std::collections::BTreeSet::new();
+    let mut fn_ptrs = std::collections::BTreeSet::new();
+    let mut arr = Vec::with_capacity(calls.len());
+    for e in calls {
+        callers.insert(e.caller.clone());
+        if e.kind == "fn_ptr" {
+            fn_ptrs.insert(e.callee.clone());
+        } else {
+            callees.insert(e.callee.clone());
+        }
+        let mut obj = Map::new();
+        obj.insert("caller".into(), Value::String(e.caller.clone()));
+        obj.insert("callee".into(), Value::String(e.callee.clone()));
+        obj.insert("kind".into(), Value::String(e.kind.to_string()));
+        obj.insert("line".into(), Value::Number((e.line as u64).into()));
+        if let Some(q) = &e.qualified {
+            obj.insert("qualified".into(), Value::String(q.clone()));
+        }
+        arr.push(Value::Object(obj));
+    }
+    fields.insert("calls".into(), Value::Array(arr));
+    if !callers.is_empty() {
+        fields.insert(
+            "cg_callers".into(),
+            Value::Array(callers.into_iter().map(Value::String).collect()),
+        );
+    }
+    if !callees.is_empty() {
+        fields.insert(
+            "cg_callees".into(),
+            Value::Array(callees.into_iter().map(Value::String).collect()),
+        );
+    }
+    if !fn_ptrs.is_empty() {
+        fields.insert(
+            "cg_fn_ptrs".into(),
+            Value::Array(fn_ptrs.into_iter().map(Value::String).collect()),
+        );
+    }
 }
 
 /// #500: promote each declaration to its OWN retrievable document. A

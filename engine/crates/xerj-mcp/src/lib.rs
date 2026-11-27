@@ -108,6 +108,7 @@
 
 mod batch;
 mod batch_cli;
+mod call_graph;
 mod def;
 mod http;
 mod hub;
@@ -1158,6 +1159,7 @@ pub fn tool_specs_with(include_hub: bool) -> Value {
     let mut specs = json!([
         def::spec(),
         references::spec(),
+        call_graph::spec(),
         batch::spec(),
         {
             "name": "xerj_search",
@@ -2473,6 +2475,8 @@ async fn call_tool_inner(ctx: &Ctx, msg: &Value) -> Value {
         }
         // #1791: exact-identifier occurrences minus definitions.
         "xerj_references" => return references::run(ctx, &args).await,
+        // AST call-graph & entry-point reachability slicing (same engine as `xerj graph`).
+        "xerj_call_graph" => return call_graph::run(ctx, &args).await,
         // Keep the batch state machine off the shared dispatcher future's
         // stack: single-item tools must not inherit its larger frame.
         "xerj_batch_search" => return Box::pin(batch::run(ctx, &args)).await,
@@ -4207,7 +4211,10 @@ fn search_match_query(name: &str, args: &Value) -> Option<String> {
 /// `index_stale` hint: passages (`xerj_search`, #2345) and definitions
 /// (`xerj_def`, #2426).
 fn staleness_checked(name: &str) -> bool {
-    matches!(name, "xerj_search" | "xerj_def" | "xerj_references")
+    matches!(
+        name,
+        "xerj_search" | "xerj_def" | "xerj_references" | "xerj_call_graph"
+    )
 }
 
 /// Catalog + mtime check for `xerj_search` and `xerj_def`, after the lookup
@@ -6092,6 +6099,7 @@ mod tests {
         let specs = tool_specs();
         let search_tools = [
             "xerj_def",
+            "xerj_call_graph",
             "xerj_search",
             "xerj_hybrid_search",
             "xerj_semantic_search",
@@ -7157,12 +7165,13 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 25);
+        assert_eq!(names.len(), 26);
         for n in [
             "xerj_sources",
             "xerj_def",
             // #1791: exact-identifier references.
             "xerj_references",
+            "xerj_call_graph",
             "xerj_search",
             "xerj_semantic_search",
             "xerj_vector_search",
@@ -7382,23 +7391,23 @@ mod tests {
                 .collect()
         };
         let without = names(false);
-        assert_eq!(without.len(), 22, "{without:?}");
+        assert_eq!(without.len(), 23, "{without:?}");
         assert!(
             without.iter().all(|n| !n.starts_with("xerj_hub_")),
             "{without:?}"
         );
         let with = names(true);
-        assert_eq!(with.len(), 25, "{with:?}");
+        assert_eq!(with.len(), 26, "{with:?}");
         for n in ["xerj_hub_find", "xerj_hub_def", "xerj_hub_ask"] {
             assert!(with.iter().any(|name| name == n), "missing {n}");
         }
 
         let help = tools_paragraph(false);
-        assert!(help.contains("proxies 22 tools"), "{help}");
+        assert!(help.contains("proxies 23 tools"), "{help}");
         assert!(!help.contains("xerj_hub_"), "{help}");
         assert!(help.contains("~/xerj-data"), "{help}");
         let help = tools_paragraph(true);
-        assert!(help.contains("proxies 25 tools"), "{help}");
+        assert!(help.contains("proxies 26 tools"), "{help}");
         assert!(help.contains("xerj_hub_ask"), "{help}");
         assert!(help.contains("serves 3 Corpus Hub tools"), "{help}");
     }

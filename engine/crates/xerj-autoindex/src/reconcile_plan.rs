@@ -857,14 +857,17 @@ fn ensure_compatible(
     Ok(())
 }
 
-/// `impl` / `end_line` / `start_line` and object-valued sidecars are already
-/// accounted for and must not be re-inferred onto the frozen specs.
+/// `impl` / `end_line` / `start_line`, call-graph keyword indices (`cg_*`),
+/// and object-valued sidecars are already accounted for and must not be
+/// re-inferred onto the frozen specs.
 fn absent_field_is_tolerated(name: &str, acc: &FieldAcc, dataset: &PlanDataset) -> bool {
     if acc.n == 0 {
         return true;
     }
-    (name == "impl" || name == "end_line" || name == "start_line")
-        && (dataset.family == "docs" || dataset.family == "code")
+    matches!(
+        name,
+        "impl" | "end_line" | "start_line" | "cg_callers" | "cg_callees" | "cg_fn_ptrs"
+    ) && (dataset.family == "docs" || dataset.family == "code")
 }
 
 /// A top-level field name `PUT /_mapping` can add without nesting or colliding

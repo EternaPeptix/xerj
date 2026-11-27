@@ -5,6 +5,7 @@
 
 pub mod archive;
 pub mod budget;
+pub mod call_graph;
 pub mod catalog;
 pub mod cli;
 pub mod coerce;
@@ -533,6 +534,12 @@ fn graph_mapping_upgrade(plan: &Plan, dataset: &PlanDataset) -> Value {
             }
             properties.insert(name.into(), json!({"type": "long"}));
         }
+        for name in ["cg_callers", "cg_callees", "cg_fn_ptrs"] {
+            if dataset.specs.iter().any(|spec| spec.name == name) || properties.contains_key(name) {
+                continue;
+            }
+            properties.insert(name.into(), json!({"type": "keyword"}));
+        }
     }
     json!({"properties": properties})
 }
@@ -585,6 +592,11 @@ fn dataset_mapping_body(dataset: &PlanDataset, extra: &[infer::FieldSpec]) -> Va
             props
                 .entry("start_line".to_string())
                 .or_insert_with(|| json!({"type": "long"}));
+            for name in ["cg_callers", "cg_callees", "cg_fn_ptrs"] {
+                props
+                    .entry(name.to_string())
+                    .or_insert_with(|| json!({"type": "keyword"}));
+            }
         }
     }
     if let Some(analyzer) = &dataset.text_analyzer {

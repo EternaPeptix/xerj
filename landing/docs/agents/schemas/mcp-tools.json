@@ -91,6 +91,73 @@
       }
     },
     {
+      "name": "xerj_call_graph",
+      "description": "AST-based call graph and entry-point reachability slicer over an autoindexed source codebase (same engine as `xerj graph`). Use ONLY when local source code is indexed (OSS or source-available audits); skip for black-box or closed-source targets with no source index. Modes: `reachable` (alias `slice`) runs transitive forward BFS from an entry-point symbol and returns the bounded file slice + call edges; `impact` runs transitive reverse BFS from a dangerous sink to find candidate entry points and files that reach it; `callers` returns 1-hop direct callers; `callees` returns 1-hop direct callees. Set `files_only: true` for a minimal sorted file list (ideal for scoping sub-agent briefs). By default (`include_indirect: true`), synthetic function-pointer, dispatch-table, and callback edges are included after verifying each target exists as a callable symbol definition in the index. Static AST reachability is a lead, not runtime validation.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Entry-point or sink identifier, e.g. `nego_recv`, `Stream_Write`, or `Rdp::nego_recv`. No whitespace."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "reachable",
+              "impact",
+              "callers",
+              "callees",
+              "slice"
+            ],
+            "default": "reachable",
+            "description": "`reachable`/`slice` (forward BFS), `impact` (reverse BFS from sink), `callers` (1-hop in), or `callees` (1-hop out)."
+          },
+          "files_only": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true, omit `nodes` and `edges` and return only the sorted `files` slice + `stats` + `entry_points`."
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "default": 6,
+            "description": "Maximum BFS depth for `reachable`/`impact` (1..=20, default 6). Ignored for 1-hop `callers`/`callees`."
+          },
+          "max_nodes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2000,
+            "default": 250,
+            "description": "Maximum symbols visited before truncating (1..=2000, default 250)."
+          },
+          "include_indirect": {
+            "type": "boolean",
+            "default": true,
+            "description": "Include verified synthetic function-pointer / dispatch-table / callback edges (default true)."
+          },
+          "prefix": {
+            "type": "string",
+            "description": "Autoindex prefix: project searches project-*. Cannot be combined with a non-empty index. Defaults to ax."
+          },
+          "index": {
+            "type": "string",
+            "description": "Explicit index name or pattern instead of prefix."
+          },
+          "max_tokens": {
+            "type": "integer",
+            "minimum": 32,
+            "default": 8000,
+            "description": "Word budget for the successful search payload. Errors and mandatory xerj_search staleness hints are outside this budget, as is the `_xerj.embed_mode` note. Tokens are counted with XERJ's StandardTokenizer (UAX #29 word boundaries) — the same word split the engine's own analyzer uses for BM25. Honest scope: that under-counts model-context subwords (snake_case is ONE token here), so treat it as a deterministic proxy, not a BPE count. The budget covers the whole response text (JSON keys and syntax included). JSON responses dedupe overlapping file:line passages first (higher-ranked wins); rendered code dedupes only identical locators with identical displayed passages. Hits that no longer fit are listed as LOCATORS ONLY (file:line, index/id) rather than dropped, and the response's `_token_budget` block accounts for every hit: kept, locator-only, deduped, dropped. Errors are never truncated — a refusal you cannot read end-to-end is worse than a long response. Minimum 32; when omitted the budget is 8000 UAX #29 words. This is not a byte cap or a guarantee against host output limits. Pass a larger integer to request more."
+          }
+        },
+        "required": [
+          "symbol"
+        ]
+      }
+    },
+    {
       "name": "xerj_batch_search",
       "description": "Search 1..50 IDs or questions in one call, in input order. Shares the CLI xerj batch-search adapter. Each result has its zero-based position, optional caller key, and status hits, abstain (only a complete empty search), or error. Hits carry citations: index/id plus file/line or record locator when available. This retrieves evidence, not generated answers or calibrated confidence. Use identifier plus an explicitly keyword-mapped field for exact IDs; query takes plain text or an ES query clause. One bad item never discards its siblings; identical inputs remain separate. The batch shares one 25 s time budget; an item it does not reach fails alone as search_incomplete. Uses one _msearch request, plus at most one mapping read; a response over 32 MiB is retried in halves, and an item still over it alone fails alone. Omitted or null max_tokens defaults to 8000 UAX #29 words and caps the entire successful JSON response using StandardTokenizer UAX #29 words, not BPE. Budgeting removes raw hit bodies, then extra hits, retaining each item's status and at least one citation per matched item. If that minimum cannot fit, returns an actionable tool error, never truncated JSON or a false abstention. Errors are not truncated.",
       "inputSchema": {

@@ -79,6 +79,7 @@ const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
 pub const READ_ONLY_TOOLS: &[&str] = &[
     "xerj_def",
     "xerj_references",
+    "xerj_call_graph",
     "xerj_batch_search",
     "xerj_search",
     "xerj_semantic_search",
